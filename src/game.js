@@ -1,0 +1,366 @@
+// Core game: state, update and drawing. Ported from Gabe's 2022 Unity/C# version.
+import { sfx } from "./sfx.js";
+
+export const W = 960;
+export const H = 540;
+
+// One Unity unit in the original (orthographic size 5) is 54 px here.
+const U = H / 10;
+
+const TUNING = {
+  shipSpeed: 6.5 * U,
+  fireCooldown: 0.2,
+  bulletSpeed: 16 * U,
+  maxHealth: 4, // the original took 0.25 off a 1.0 health bar per hit
+  invulnTime: 1.2,
+  spawnStart: 2.0,
+  spawnStep: 0.05, // the original sped up by 0.05 s per spawn...
+  spawnMin: 0.45, // ...but never stopped, so we floor it
+  redChance: 0.3,
+  greenSpeed: [4 * U, 8 * U],
+  redSpeed: [8 * U, 13 * U],
+  points: 100,
+};
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const overlap = (a, b) =>
+  a.x - a.hw < b.x + b.hw && a.x + a.hw > b.x - b.hw && a.y - a.hh < b.y + b.hh && a.y + a.hh > b.y - b.hh;
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+export async function loadAssets() {
+  const names = ["ship", "bullet", "heart", "asteroid", "planet", "background", "octo-green-anim", "octo-red-anim"];
+  const imgs = await Promise.all(names.map((n) => loadImage(`images/${n}.png`)));
+  return Object.fromEntries(names.map((n, i) => [n, imgs[i]]));
+}
+
+export function createGame(canvas, assets, input, hooks = {}) {
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+
+  const ship = { w: 94, h: 56 };
+  const enemyFrames = { w: 65, h: 80 };
+
+  const stars = Array.from({ length: 90 }, () => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    z: Math.random() < 0.7 ? 1 : 2,
+    tw: Math.random() * Math.PI * 2,
+  }));
+  const decor = [
+    { img: assets.planet, x: W * 0.72, y: H * 0.22, scale: 0.7, speed: 6 },
+    { img: assets.asteroid, x: W * 0.3, y: H * 0.78, scale: 0.55, speed: 14 },
+  ];
+
+  let s; // run state
+  let mode = "title"; // title | playing | paused | over
+  let best = Number(localStorage.getItem("shmup.best") || 0);
+  let bgScroll = 0;
+  let last = 0;
+  let time = 0;
+
+  function reset() {
+    s = {
+      player: { x: W * 0.18, y: H / 2, hw: 30, hh: 16, hp: TUNING.maxHealth, invuln: 0, cooldown: 0 },
+      bullets: [],
+      enemies: [],
+      particles: [],
+      popups: [],
+      score: 0,
+      kills: 0,
+      spawnTimer: 0.6,
+      spawnInterval: TUNING.spawnStart,
+      shake: 0,
+      elapsed: 0,
+    };
+  }
+  reset();
+
+  function spawnEnemy() {
+    const red = Math.random() < TUNING.redChance;
+    const scale = red ? 0.85 : 0.72;
+    const hw = enemyFrames.w * scale * 0.4;
+    const hh = enemyFrames.h * scale * 0.38;
+    // Keep the whole body on screen (the original could spawn half off the top or bottom).
+    const y = rand(hh + 24, H - hh - 12);
+    s.enemies.push({
+      red,
+      scale,
+      x: W + hw + 10,
+      y,
+      baseY: y,
+      hw,
+      hh,
+      // Bug fix: the original set the speed on the red prefab instead of the spawned copy.
+      speed: red ? rand(...TUNING.redSpeed) : rand(...TUNING.greenSpeed),
+      wobble: red ? rand(20, 55) : 0,
+      phase: Math.random() * Math.PI * 2,
+      frame: Math.random() * 4,
+      wraps: 0,
+      dead: false,
+    });
+  }
+
+  function burst(x, y, colors, count = 18) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = rand(60, 320);
+      s.particles.push({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        life: rand(0.35, 0.7), age: 0, size: Math.random() < 0.3 ? 6 : 4,
+        color: colors[(Math.random() * colors.length) | 0],
+      });
+    }
+  }
+
+  function kill(enemy) {
+    if (enemy.dead) return; // bug fix: a kill used to be counted (and scored) twice
+    enemy.dead = true;
+    s.score += TUNING.points;
+    s.kills += 1;
+    s.popups.push({ x: enemy.x, y: enemy.y - enemy.hh, text: `+${TUNING.points}`, age: 0 });
+    burst(enemy.x, enemy.y, enemy.red ? ["#ff3a3a", "#ffbe46", "#ffd278", "#fff"] : ["#37946e", "#43bf8d", "#30e49a", "#db9dff"]);
+    sfx.pop();
+    hooks.onScore?.(s.score);
+  }
+
+  function hurt(enemy) {
+    const p = s.player;
+    enemy.dead = true; // bug fix: crashing into an enemy no longer awards points
+    burst(enemy.x, enemy.y, ["#ffffff", "#b7a2ff", "#ff3a3a"], 12);
+    if (p.invuln > 0) return;
+    p.hp -= 1;
+    p.invuln = TUNING.invulnTime;
+    s.shake = 0.35;
+    sfx.hurt();
+    if (p.hp <= 0) gameOver();
+  }
+
+  function gameOver() {
+    burst(s.player.x, s.player.y, ["#b7a2ff", "#7d5cff", "#ffd24a", "#ff7a1a", "#fff"], 40);
+    mode = "over";
+    sfx.over();
+    const isBest = s.score > best;
+    if (isBest) {
+      best = s.score;
+      localStorage.setItem("shmup.best", String(best));
+    }
+    hooks.onGameOver?.({ score: s.score, best, isBest, kills: s.kills, time: s.elapsed });
+  }
+
+  function update(dt) {
+    bgScroll += dt * 18;
+    for (const st of stars) {
+      st.x -= st.z * 30 * dt;
+      if (st.x < -4) { st.x = W + 4; st.y = Math.random() * H; }
+    }
+    for (const d of decor) {
+      d.x -= d.speed * dt;
+      const width = d.img.width * d.scale;
+      if (d.x < -width) { d.x = W + width; d.y = rand(H * 0.15, H * 0.85); }
+    }
+
+    // Particles keep moving on the game-over screen for a nicer final frame.
+    for (const pt of s.particles) {
+      pt.age += dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vx *= 0.96;
+      pt.vy *= 0.96;
+    }
+    s.particles = s.particles.filter((pt) => pt.age < pt.life);
+    for (const pop of s.popups) { pop.age += dt; pop.y -= 40 * dt; }
+    s.popups = s.popups.filter((pop) => pop.age < 0.8);
+    s.shake = Math.max(0, s.shake - dt);
+
+    if (mode !== "playing") return;
+    s.elapsed += dt;
+    const p = s.player;
+
+    // Movement: keyboard plus touch drag.
+    const axis = input.axis();
+    const drag = input.takeDrag();
+    p.x += axis.x * TUNING.shipSpeed * dt + drag.x;
+    p.y += axis.y * TUNING.shipSpeed * dt + drag.y;
+    // Original design: clamp left and right, wrap top and bottom.
+    p.x = Math.min(Math.max(p.x, ship.w / 2), W - ship.w / 2);
+    if (p.y < -ship.h / 2) p.y = H + ship.h / 2;
+    else if (p.y > H + ship.h / 2) p.y = -ship.h / 2;
+    p.invuln = Math.max(0, p.invuln - dt);
+
+    // Firing: hold to fire (the original fired once per click, at most once a second).
+    p.cooldown -= dt;
+    if (input.firing && p.cooldown <= 0) {
+      p.cooldown = TUNING.fireCooldown;
+      s.bullets.push({ x: p.x + ship.w / 2 - 6, y: p.y + 2, hw: 14, hh: 7 });
+      sfx.shoot();
+    }
+    for (const b of s.bullets) b.x += TUNING.bulletSpeed * dt;
+    // Bug fix: bullets that missed used to live forever.
+    s.bullets = s.bullets.filter((b) => b.x - b.hw < W && !b.dead);
+
+    // Spawning, with a floor so it can't flood the screen.
+    s.spawnTimer -= dt;
+    if (s.spawnTimer <= 0) {
+      spawnEnemy();
+      s.spawnInterval = Math.max(TUNING.spawnMin, s.spawnInterval - TUNING.spawnStep);
+      s.spawnTimer = s.spawnInterval;
+    }
+
+    for (const e of s.enemies) {
+      e.x -= e.speed * dt;
+      e.frame += dt * (e.red ? 12 : 8);
+      if (e.red) {
+        e.phase += dt * 3;
+        e.y = e.baseY + Math.sin(e.phase) * e.wobble;
+        // Red octopi wrap from the left edge back to the right, as in the original,
+        // but only once: endless wrapping let them pile up until the screen was full.
+        if (e.x < -e.hw - 10) {
+          if (e.wraps >= 1) e.dead = true;
+          else { e.x = W + e.hw + 10; e.wraps += 1; }
+        }
+      } else if (e.x < -e.hw - 10) {
+        e.dead = true; // green ones leave quietly (the original scored them as kills)
+      }
+    }
+
+    for (const e of s.enemies) {
+      if (e.dead) continue;
+      for (const b of s.bullets) {
+        if (!b.dead && overlap(b, e)) { b.dead = true; kill(e); break; }
+      }
+      if (!e.dead && overlap(p, e)) hurt(e);
+    }
+    s.enemies = s.enemies.filter((e) => !e.dead);
+    s.bullets = s.bullets.filter((b) => !b.dead);
+  }
+
+  function drawBackground() {
+    const bg = assets.background;
+    // The 2000x2000 painting is drawn at screen height and tiled with mirrored copies so the seams match.
+    const size = H;
+    const offset = bgScroll % (size * 2);
+    for (let i = -1; i < Math.ceil(W / size) + 2; i++) {
+      const x = i * size - offset;
+      const flip = ((i % 2) + 2) % 2 === 1;
+      ctx.save();
+      if (flip) {
+        ctx.translate(x + size, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(bg, 0, 0, size, size);
+      } else {
+        ctx.drawImage(bg, x, 0, size, size);
+      }
+      ctx.restore();
+    }
+    // Night-sky wash to match the portfolio palette.
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, "rgba(18,16,25,0.62)");
+    g.addColorStop(1, "rgba(18,16,25,0.4)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    for (const st of stars) {
+      const a = 0.45 + 0.55 * Math.abs(Math.sin(time * 1.5 + st.tw));
+      ctx.fillStyle = st.z === 2 ? `rgba(183,162,255,${a})` : `rgba(235,231,245,${a * 0.8})`;
+      ctx.fillRect(Math.round(st.x), Math.round(st.y), st.z * 2, st.z * 2);
+    }
+    for (const d of decor) {
+      ctx.globalAlpha = 0.7;
+      ctx.drawImage(d.img, Math.round(d.x), Math.round(d.y), d.img.width * d.scale, d.img.height * d.scale);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function drawEnemy(e) {
+    const img = e.red ? assets["octo-red-anim"] : assets["octo-green-anim"];
+    const f = Math.floor(e.frame) % 4;
+    const w = enemyFrames.w * e.scale;
+    const h = enemyFrames.h * e.scale;
+    ctx.drawImage(img, f * enemyFrames.w, 0, enemyFrames.w, enemyFrames.h, Math.round(e.x - w / 2), Math.round(e.y - h / 2), w, h);
+  }
+
+  function drawHud() {
+    ctx.font = "20px Silkscreen, monospace";
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    for (let i = 0; i < TUNING.maxHealth; i++) {
+      ctx.globalAlpha = i < s.player.hp ? 1 : 0.22;
+      ctx.drawImage(assets.heart, 18 + i * 36, 16, 30, 27);
+    }
+    ctx.globalAlpha = 1;
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#ebe7f5";
+    ctx.fillText(`SCORE ${String(s.score).padStart(5, "0")}`, W - 18, 16);
+    ctx.fillStyle = "#a9a2bf";
+    ctx.font = "14px Silkscreen, monospace";
+    ctx.fillText(`BEST ${String(Math.max(best, s.score)).padStart(5, "0")}`, W - 18, 42);
+  }
+
+  function draw() {
+    ctx.save();
+    if (s.shake > 0) ctx.translate(rand(-6, 6) * s.shake * 2, rand(-6, 6) * s.shake * 2);
+    drawBackground();
+
+    for (const e of s.enemies) drawEnemy(e);
+
+    for (const b of s.bullets) ctx.drawImage(assets.bullet, Math.round(b.x - 16), Math.round(b.y - 10), 32, 20);
+
+    const p = s.player;
+    const blink = p.invuln > 0 && Math.floor(p.invuln * 12) % 2 === 0;
+    if (mode !== "over" && !blink) {
+      const bob = mode === "title" ? Math.sin(time * 2) * 6 : 0;
+      ctx.drawImage(assets.ship, Math.round(p.x - ship.w / 2), Math.round(p.y - ship.h / 2 + bob), ship.w, ship.h);
+    }
+
+    for (const pt of s.particles) {
+      ctx.globalAlpha = 1 - pt.age / pt.life;
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.font = "16px Silkscreen, monospace";
+    ctx.textAlign = "center";
+    for (const pop of s.popups) {
+      ctx.globalAlpha = 1 - pop.age / 0.8;
+      ctx.fillStyle = "#ffd24a";
+      ctx.fillText(pop.text, pop.x, pop.y);
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    if (mode !== "title") drawHud();
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000 || 0);
+    last = now;
+    time += dt;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  return {
+    run() { requestAnimationFrame((t) => { last = t; frame(t); }); },
+    start() {
+      reset();
+      input.clear();
+      mode = "playing";
+      sfx.start();
+      hooks.onScore?.(0);
+    },
+    pause() { if (mode === "playing") { mode = "paused"; input.clear(); return true; } return false; },
+    resume() { if (mode === "paused") { mode = "playing"; input.clear(); return true; } return false; },
+    get mode() { return mode; },
+    get best() { return best; },
+  };
+}
