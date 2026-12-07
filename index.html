@@ -43,8 +43,8 @@
             <p class="eyebrow">Unknown threat detected</p>
             <h2 class="overlay-title">Shoot 'em Up</h2>
             <button class="btn btn-primary btn-lg" type="button" data-action="start">Start mission</button>
-            <p class="overlay-hint hint-keys">Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> · Fire <kbd>Space</kbd> or hold the mouse<br>After 5 kills they flank you: aim with the mouse</p>
-            <p class="overlay-hint hint-touch">Drag anywhere to fly. Your ship fires while your finger is down, and auto-aims once they flank you.</p>
+            <p class="overlay-hint hint-keys">Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> · Fire <kbd>Space</kbd> or hold the mouse</p>
+            <p class="overlay-hint hint-touch">Drag anywhere to fly. Your ship fires while your finger is down.</p>
             <p class="overlay-hint" id="bestLabel">Best 00000</p>
           </div>
 
@@ -74,10 +74,9 @@
         <p class="controls-legend">
           <span><kbd>WASD</kbd> / arrows move</span>
           <span><kbd>Space</kbd> / mouse fire</span>
-          <span>Mouse aims after 5 kills</span>
           <span><kbd>Esc</kbd> pause</span>
         </p>
-        <p class="controls-touch">Drag on the game to fly. It fires while your finger is down and auto-aims once they flank you.</p>
+        <p class="controls-touch">Drag on the game to fly. It fires while your finger is down.</p>
         <button id="fsButton" class="btn icon-btn" type="button" aria-label="Full screen" title="Full screen">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 0h2v6h-6v-2h4v-4z"/></svg>
         </button>
@@ -104,7 +103,7 @@
 
     <section class="notes">
       <h2>About this project</h2>
-      <p>I first made this for RIT's IGME 202 (Interactive Media Development) in 2022, in Unity and C#, with every sprite drawn by me in Aseprite and Photoshop. In 2026 I rebuilt it for the web in plain JavaScript and HTML5 Canvas: same art and same rules, with the bugs fixed and a new twist: after your fifth kill the octopi start flanking from behind, and the ship turns to aim wherever your mouse points. It also adds hold-to-fire, touch controls, and a proper start, pause and game-over flow.</p>
+      <p>I first made this for RIT's IGME 202 (Interactive Media Development) in 2022, in Unity and C#, with every sprite drawn by me in Aseprite and Photoshop. In 2026 I rebuilt it for the web in plain JavaScript and HTML5 Canvas: same art and same rules, with the bugs fixed and a new twist partway through that I'll let you discover yourself. It also adds hold-to-fire, touch controls, and a proper start, pause and game-over flow.</p>
       <p>All art is my own. Sound effects are synthesized in the browser with the Web Audio API. <a href="2022/">Play the original 2022 Unity build</a>.</p>
       <!-- TODO (step 4): link the full case study here -->
     </section>
