@@ -188,6 +188,29 @@ canvas:fullscreen { object-fit: contain; background: #000; }
   letter-spacing: 0.04em;
 }
 .new-best { margin: 0; font-family: var(--font-pixel); color: #ffd24a; }
+.difficulty {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+.seg {
+  min-height: 2.25rem;
+  padding: 0.35rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-pixel);
+  font-size: 0.8125rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.seg:hover { color: var(--text); }
+.seg[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .btn-lg { min-height: 3rem; padding-inline: 1.6rem; font-size: 1rem; }
 
 kbd {
@@ -275,7 +298,7 @@ kbd {
 /* Small stages (phones in portrait): keep just the essentials on the overlay. */
 @container (max-width: 34rem) {
   .overlay-panel { gap: 0.4rem; }
-  .overlay-panel .eyebrow, .overlay-title, .hint-touch, .hint-keys, #finalStats { display: none !important; }
+  .overlay-panel .eyebrow, .overlay-title, .hint-touch, .hint-keys, #finalStats, .diff-note { display: none !important; }
   .final-score { font-size: 2.25rem; }
   .btn-lg { min-height: 2.5rem; font-size: 0.9375rem; }
   .overlay-hint { font-size: 0.75rem; }

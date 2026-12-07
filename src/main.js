@@ -22,7 +22,7 @@ const status = document.querySelector("#status");
 function showPanel(name) {
   overlay.hidden = !name;
   for (const [key, el] of Object.entries(panels)) el.hidden = key !== name;
-  const focusTarget = name && panels[name].querySelector("button");
+  const focusTarget = name && panels[name].querySelector(".btn-primary");
   if (focusTarget) focusTarget.focus({ preventScroll: true });
   else canvas.focus({ preventScroll: true });
   playButton.dataset.state = name === null ? "playing" : name === "paused" ? "paused" : "idle";
@@ -44,7 +44,7 @@ async function boot() {
       finalScore.textContent = String(score).padStart(5, "0");
       finalStats.textContent = `${kills} ${kills === 1 ? "octopus" : "octopi"} stopped in ${Math.round(time)} s`;
       newBest.hidden = !isBest || score === 0;
-      bestLabel.textContent = `Best ${String(best).padStart(5, "0")}`;
+      syncBest();
       status.textContent = `Game over. Score ${score}.`;
       setTimeout(() => showPanel("over"), 650);
     },
@@ -55,6 +55,7 @@ async function boot() {
   const resume = () => { if (game.resume()) { showPanel(null); status.textContent = "Resumed."; } };
 
   document.querySelectorAll("[data-action=start]").forEach((b) => b.addEventListener("click", start));
+  document.querySelectorAll("[data-action=menu]").forEach((b) => b.addEventListener("click", () => showPanel("title")));
   document.querySelectorAll("[data-action=resume]").forEach((b) => b.addEventListener("click", resume));
 
   playButton.addEventListener("click", () => {
@@ -81,7 +82,15 @@ async function boot() {
   window.addEventListener("blur", pause);
 
   syncSound();
-  bestLabel.textContent = `Best ${String(game.best).padStart(5, "0")}`;
+  const diffButtons = document.querySelectorAll("[data-difficulty]");
+  function syncBest() {
+    for (const b of diffButtons) b.setAttribute("aria-pressed", String(b.dataset.difficulty === game.difficulty));
+    const name = game.difficulty[0].toUpperCase() + game.difficulty.slice(1);
+    bestLabel.textContent = `${name} best ${String(game.best).padStart(5, "0")}`;
+    document.querySelectorAll(".diff-note").forEach((n) => { n.hidden = n.dataset.for !== game.difficulty; });
+  }
+  for (const b of diffButtons) b.addEventListener("click", () => { game.setDifficulty(b.dataset.difficulty); syncBest(); });
+  syncBest();
   stage.classList.remove("is-loading");
   showPanel("title");
   game.run();

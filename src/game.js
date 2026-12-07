@@ -23,13 +23,20 @@ const TUNING = {
   points: 100,
   flankAt: 5, // kills before octopi start arriving from the left and aiming unlocks
   surroundAt: 15, // kills before they also come from the top and bottom (10 after the flank)
+  // Normal mode runs the same waves on a clock instead. These are the average times the
+  // 10-persona playtest (Dec 2026) reached each wave in easy mode: 10.1 s and 31.4 s.
+  flankTime: 10,
+  surroundTime: 31,
   aimTurnSpeed: 14, // how quickly the ship turns toward the cursor (higher = snappier)
 };
 
-// Difficulty ramps with kills once the flank starts.
-const leftChance = (kills) => (kills < TUNING.flankAt ? 0 : Math.min(0.5, 0.25 + (kills - TUNING.flankAt) * 0.01));
-const vertChance = (kills) => (kills < TUNING.surroundAt ? 0 : Math.min(0.4, 0.25 + (kills - TUNING.surroundAt) * 0.01));
-const redChance = (kills) => Math.min(0.45, TUNING.redChance + Math.max(0, kills - TUNING.flankAt) * 0.005);
+// Difficulty ramps with the kills made since each wave started (so both modes ramp alike).
+const leftChance = (since) => (since === null ? 0 : Math.min(0.5, 0.25 + since * 0.01));
+const vertChance = (since) => (since === null ? 0 : Math.min(0.4, 0.25 + since * 0.01));
+const redChance = (since) => Math.min(0.45, TUNING.redChance + (since ?? 0) * 0.005);
+
+export const DIFFICULTIES = ["easy", "normal"];
+const bestKey = (d) => (d === "easy" ? "shmup.best" : `shmup.best.${d}`); // easy keeps the original key
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const overlap = (a, b) =>
@@ -70,7 +77,8 @@ export function createGame(canvas, assets, input, hooks = {}) {
 
   let s; // run state
   let mode = "title"; // title | playing | paused | over
-  let best = Number(store.get("shmup.best") || 0);
+  let difficulty = DIFFICULTIES.includes(store.get("shmup.difficulty")) ? store.get("shmup.difficulty") : "easy";
+  let best = Number(store.get(bestKey(difficulty)) || 0);
   let bgScroll = 0;
   let last = 0;
   let time = 0;
@@ -91,18 +99,43 @@ export function createGame(canvas, assets, input, hooks = {}) {
       flanked: false,
       banner: null,
       surrounded: false,
+      flankKills: null, // kill count when each wave began
+      surroundKills: null,
       flash: { left: 0, top: 0, bottom: 0 }, // red edge glow when an octopus comes from an unexpected side
     };
   }
   reset();
 
+  const since = (k) => (k === null ? null : s.kills - k);
+
+  function startFlank() {
+    s.flanked = true;
+    s.flankKills = s.kills;
+    s.banner = { title: "They're flanking!", sub: input.usingTouch ? "Your ship now auto-aims" : "Aim with your mouse", age: 0 };
+    sfx.start();
+  }
+
+  function startSurround() {
+    s.surrounded = true;
+    s.surroundKills = s.kills;
+    s.banner = { title: "You're surrounded!", sub: "Watch the top and bottom", age: 0 };
+    sfx.start();
+  }
+
+  // Easy: waves follow your kills. Normal: waves arrive on the clock, ready or not.
+  function checkWaves() {
+    const timed = difficulty === "normal";
+    if (!s.flanked && (timed ? s.elapsed >= TUNING.flankTime : s.kills >= TUNING.flankAt)) startFlank();
+    else if (s.flanked && !s.surrounded && (timed ? s.elapsed >= TUNING.surroundTime : s.kills >= TUNING.surroundAt)) startSurround();
+  }
+
   function pickSide() {
-    if (Math.random() < vertChance(s.kills)) return Math.random() < 0.5 ? "top" : "bottom";
-    return Math.random() < leftChance(s.kills) ? "left" : "right";
+    if (Math.random() < vertChance(since(s.surroundKills))) return Math.random() < 0.5 ? "top" : "bottom";
+    return Math.random() < leftChance(since(s.flankKills)) ? "left" : "right";
   }
 
   function spawnEnemy() {
-    const red = Math.random() < redChance(s.kills);
+    const red = Math.random() < redChance(since(s.flankKills));
     const side = pickSide();
     const vertical = side === "top" || side === "bottom";
     const scale = red ? 0.85 : 0.72;
@@ -160,16 +193,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
     enemy.dead = true;
     s.score += TUNING.points;
     s.kills += 1;
-    if (s.flanked && !s.surrounded && s.kills >= TUNING.surroundAt) {
-      s.surrounded = true;
-      s.banner = { title: "You're surrounded!", sub: "Watch the top and bottom", age: 0 };
-      sfx.start();
-    }
-    if (!s.flanked && s.kills >= TUNING.flankAt) {
-      s.flanked = true;
-      s.banner = { title: "They're flanking!", sub: input.usingTouch ? "Your ship now auto-aims" : "Aim with your mouse", age: 0 };
-      sfx.start();
-    }
+    checkWaves();
     s.popups.push({ x: enemy.x, y: enemy.y - enemy.hh, text: `+${TUNING.points}`, age: 0 });
     burst(enemy.x, enemy.y, enemy.red ? ["#ff3a3a", "#ffbe46", "#ffd278", "#fff"] : ["#37946e", "#43bf8d", "#30e49a", "#db9dff"]);
     sfx.pop();
@@ -195,9 +219,9 @@ export function createGame(canvas, assets, input, hooks = {}) {
     const isBest = s.score > best;
     if (isBest) {
       best = s.score;
-      store.set("shmup.best", String(best));
+      store.set(bestKey(difficulty), String(best));
     }
-    hooks.onGameOver?.({ score: s.score, best, isBest, kills: s.kills, time: s.elapsed });
+    hooks.onGameOver?.({ score: s.score, best, isBest, kills: s.kills, time: s.elapsed, difficulty });
   }
 
   function update(dt) {
@@ -228,6 +252,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
 
     if (mode !== "playing") return;
     s.elapsed += dt;
+    checkWaves();
     const p = s.player;
 
     // Movement: keyboard plus touch drag.
@@ -416,7 +441,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
     ctx.fillText(`SCORE ${String(s.score).padStart(5, "0")}`, W - 18, 16);
     ctx.fillStyle = "#a9a2bf";
     ctx.font = "14px Silkscreen, monospace";
-    ctx.fillText(`BEST ${String(Math.max(best, s.score)).padStart(5, "0")}`, W - 18, 42);
+    ctx.fillText(`${difficulty.toUpperCase()} BEST ${String(Math.max(best, s.score)).padStart(5, "0")}`, W - 18, 42);
   }
 
   function draw() {
@@ -491,5 +516,12 @@ export function createGame(canvas, assets, input, hooks = {}) {
     resume() { if (mode === "paused") { mode = "playing"; input.clear(); return true; } return false; },
     get mode() { return mode; },
     get best() { return best; },
+    get difficulty() { return difficulty; },
+    setDifficulty(d) {
+      if (!DIFFICULTIES.includes(d) || mode === "playing") return;
+      difficulty = d;
+      store.set("shmup.difficulty", d);
+      best = Number(store.get(bestKey(d)) || 0);
+    },
   };
 }

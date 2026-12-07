@@ -10,6 +10,7 @@ A pixel-art space shooter by Gabe Goldsteen. First built in Unity/C# for RIT IGM
 - Fire: hold Space or the left mouse button. On touch screens it fires while your finger is down.
 - Aim: after 5 kills, octopi also come from the left and the ship turns to face the mouse. On touch screens it auto-aims at the nearest octopus.
 - Surrounded: after 15 kills, they also drop in from the top and bottom.
+- Difficulty: Easy triggers those waves by kills (5 and 15). Normal triggers them on a clock (10 s and 31 s, the average times from a 10-persona playtest of Easy).
 - Pause: Esc or P.
 
 ## What changed from the 2022 version

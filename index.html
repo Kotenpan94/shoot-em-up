@@ -42,6 +42,12 @@
           <div id="panel-title" class="overlay-panel">
             <p class="eyebrow">Unknown threat detected</p>
             <h2 class="overlay-title">Shoot 'em Up</h2>
+            <div class="difficulty" role="group" aria-label="Difficulty">
+              <button type="button" class="seg" data-difficulty="easy" aria-pressed="true">Easy</button>
+              <button type="button" class="seg" data-difficulty="normal" aria-pressed="false">Normal</button>
+            </div>
+            <p class="overlay-hint diff-note" data-for="easy">The mission changes as you score.</p>
+            <p class="overlay-hint diff-note" data-for="normal" hidden>The mission changes on its own schedule, ready or not.</p>
             <button class="btn btn-primary btn-lg" type="button" data-action="start">Start mission</button>
             <p class="overlay-hint hint-keys">Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> · Fire <kbd>Space</kbd> or hold the mouse</p>
             <p class="overlay-hint hint-touch">Drag anywhere to fly. Your ship fires while your finger is down.</p>
@@ -61,6 +67,7 @@
             <p class="new-best" id="newBest" hidden>New best score!</p>
             <p class="overlay-hint" id="finalStats"></p>
             <button class="btn btn-primary btn-lg" type="button" data-action="start">Play again</button>
+            <button class="btn" type="button" data-action="menu">Change difficulty</button>
           </div>
         </div>
       </div>
