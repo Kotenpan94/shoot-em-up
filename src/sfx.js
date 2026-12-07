@@ -1,7 +1,8 @@
+import { store } from "./store.js";
 // Tiny synthesized sound effects (Web Audio), so the game ships with no audio files.
 let ctx = null;
 let master = null;
-let muted = localStorage.getItem("shmup.muted") === "1";
+let muted = store.get("shmup.muted") === "1";
 
 function ensure() {
   if (!ctx) {
@@ -56,7 +57,7 @@ export const sfx = {
   get muted() { return muted; },
   setMuted(value) {
     muted = value;
-    localStorage.setItem("shmup.muted", value ? "1" : "0");
+    store.set("shmup.muted", value ? "1" : "0");
     if (master) master.gain.value = muted ? 0 : 0.35;
   },
   shoot: () => tone({ type: "square", from: 880, to: 1320, dur: 0.06, vol: 0.12 }),

@@ -1,5 +1,6 @@
 // Core game: state, update and drawing. Ported from Gabe's 2022 Unity/C# version.
 import { sfx } from "./sfx.js";
+import { store } from "./store.js";
 
 export const W = 960;
 export const H = 540;
@@ -61,7 +62,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
 
   let s; // run state
   let mode = "title"; // title | playing | paused | over
-  let best = Number(localStorage.getItem("shmup.best") || 0);
+  let best = Number(store.get("shmup.best") || 0);
   let bgScroll = 0;
   let last = 0;
   let time = 0;
@@ -150,7 +151,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
     const isBest = s.score > best;
     if (isBest) {
       best = s.score;
-      localStorage.setItem("shmup.best", String(best));
+      store.set("shmup.best", String(best));
     }
     hooks.onGameOver?.({ score: s.score, best, isBest, kills: s.kills, time: s.elapsed });
   }
