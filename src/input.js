@@ -17,6 +17,7 @@ export function createInput(canvas, logicalWidth) {
     dragX: 0, // touch drag since last frame, in game pixels
     dragY: 0,
     usingTouch: false,
+    pointer: null, // mouse position in game pixels
   };
 
   const preventScroll = new Set([...Object.keys(MOVE_KEYS), ...FIRE_KEYS]);
@@ -31,9 +32,21 @@ export function createInput(canvas, logicalWidth) {
 
   const scale = () => logicalWidth / canvas.getBoundingClientRect().width;
 
+  const toGame = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const k = logicalWidth / r.width;
+    return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k };
+  };
+  canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "mouse") { state.pointer = toGame(e); state.usingTouch = false; }
+  });
+  canvas.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !state.fireMouse) state.pointer = null; });
+
   canvas.addEventListener("pointerdown", (e) => {
     canvas.focus({ preventScroll: true });
     if (e.pointerType === "mouse") {
+      state.pointer = toGame(e);
+      state.usingTouch = false;
       if (e.button === 0) state.fireMouse = true;
       return;
     }
@@ -82,6 +95,7 @@ export function createInput(canvas, logicalWidth) {
       return state.fireMouse || state.touchId !== null; // touch auto-fires while a finger is down
     },
     get usingTouch() { return state.usingTouch; },
+    get pointer() { return state.pointer; },
     clear() { held.clear(); state.fireMouse = false; state.dragX = state.dragY = 0; },
   };
 }

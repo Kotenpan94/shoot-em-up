@@ -21,7 +21,13 @@ const TUNING = {
   greenSpeed: [4 * U, 8 * U],
   redSpeed: [8 * U, 13 * U],
   points: 100,
+  flankAt: 5, // kills before octopi start arriving from the left and aiming unlocks
+  aimTurnSpeed: 14, // how quickly the ship turns toward the cursor (higher = snappier)
 };
+
+// Difficulty ramps with kills once the flank starts.
+const leftChance = (kills) => (kills < TUNING.flankAt ? 0 : Math.min(0.5, 0.25 + (kills - TUNING.flankAt) * 0.01));
+const redChance = (kills) => Math.min(0.45, TUNING.redChance + Math.max(0, kills - TUNING.flankAt) * 0.005);
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const overlap = (a, b) =>
@@ -69,7 +75,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
 
   function reset() {
     s = {
-      player: { x: W * 0.18, y: H / 2, hw: 30, hh: 16, hp: TUNING.maxHealth, invuln: 0, cooldown: 0 },
+      player: { x: W * 0.18, y: H / 2, hw: 24, hh: 20, hp: TUNING.maxHealth, invuln: 0, cooldown: 0, angle: 0 },
       bullets: [],
       enemies: [],
       particles: [],
@@ -80,21 +86,27 @@ export function createGame(canvas, assets, input, hooks = {}) {
       spawnInterval: TUNING.spawnStart,
       shake: 0,
       elapsed: 0,
+      flanked: false,
+      banner: null,
+      edgeFlash: 0, // red glow on the left edge when an octopus sneaks in from behind
     };
   }
   reset();
 
   function spawnEnemy() {
-    const red = Math.random() < TUNING.redChance;
+    const red = Math.random() < redChance(s.kills);
+    const dir = Math.random() < leftChance(s.kills) ? 1 : -1; // -1 = from the right, 1 = from the left
     const scale = red ? 0.85 : 0.72;
     const hw = enemyFrames.w * scale * 0.4;
     const hh = enemyFrames.h * scale * 0.38;
     // Keep the whole body on screen (the original could spawn half off the top or bottom).
     const y = rand(hh + 24, H - hh - 12);
+    if (dir > 0) s.edgeFlash = 0.6;
     s.enemies.push({
       red,
       scale,
-      x: W + hw + 10,
+      x: dir < 0 ? W + hw + 10 : -hw - 10,
+      dir,
       y,
       baseY: y,
       hw,
@@ -107,6 +119,16 @@ export function createGame(canvas, assets, input, hooks = {}) {
       wraps: 0,
       dead: false,
     });
+  }
+
+  function nearestEnemy(p) {
+    let best = null, bestD = Infinity;
+    for (const e of s.enemies) {
+      if (e.x < -10 || e.x > W + 10) continue;
+      const d = (e.x - p.x) ** 2 + (e.y - p.y) ** 2;
+      if (d < bestD) { bestD = d; best = e; }
+    }
+    return best;
   }
 
   function burst(x, y, colors, count = 18) {
@@ -126,6 +148,11 @@ export function createGame(canvas, assets, input, hooks = {}) {
     enemy.dead = true;
     s.score += TUNING.points;
     s.kills += 1;
+    if (!s.flanked && s.kills >= TUNING.flankAt) {
+      s.flanked = true;
+      s.banner = { title: "They're flanking!", sub: input.usingTouch ? "Your ship now auto-aims" : "Aim with your mouse", age: 0 };
+      sfx.start();
+    }
     s.popups.push({ x: enemy.x, y: enemy.y - enemy.hh, text: `+${TUNING.points}`, age: 0 });
     burst(enemy.x, enemy.y, enemy.red ? ["#ff3a3a", "#ffbe46", "#ffd278", "#fff"] : ["#37946e", "#43bf8d", "#30e49a", "#db9dff"]);
     sfx.pop();
@@ -180,6 +207,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
     for (const pop of s.popups) { pop.age += dt; pop.y -= 40 * dt; }
     s.popups = s.popups.filter((pop) => pop.age < 0.8);
     s.shake = Math.max(0, s.shake - dt);
+    s.edgeFlash = Math.max(0, s.edgeFlash - dt);
 
     if (mode !== "playing") return;
     s.elapsed += dt;
@@ -191,21 +219,38 @@ export function createGame(canvas, assets, input, hooks = {}) {
     p.x += axis.x * TUNING.shipSpeed * dt + drag.x;
     p.y += axis.y * TUNING.shipSpeed * dt + drag.y;
     // Original design: clamp left and right, wrap top and bottom.
-    p.x = Math.min(Math.max(p.x, ship.w / 2), W - ship.w / 2);
+    p.x = Math.min(Math.max(p.x, ship.h / 2), W - ship.h / 2);
     if (p.y < -ship.h / 2) p.y = H + ship.h / 2;
     else if (p.y > H + ship.h / 2) p.y = -ship.h / 2;
     p.invuln = Math.max(0, p.invuln - dt);
+
+    // Aiming: the ship faces right until the flank starts, then turns toward the cursor
+    // (or, on touch screens, toward the nearest octopus).
+    let target = 0;
+    if (s.flanked) {
+      const aim = input.usingTouch ? nearestEnemy(p) : input.pointer;
+      if (aim) target = Math.atan2(aim.y - p.y, aim.x - p.x);
+      else target = p.angle;
+    }
+    let diff = Math.atan2(Math.sin(target - p.angle), Math.cos(target - p.angle));
+    p.angle += diff * Math.min(1, TUNING.aimTurnSpeed * dt);
+    if (s.banner) { s.banner.age += dt; if (s.banner.age > 2.6) s.banner = null; }
 
     // Firing: hold to fire (the original fired once per click, at most once a second).
     p.cooldown -= dt;
     if (input.firing && p.cooldown <= 0) {
       p.cooldown = TUNING.fireCooldown;
-      s.bullets.push({ x: p.x + ship.w / 2 - 6, y: p.y + 2, hw: 14, hh: 7 });
+      const cos = Math.cos(p.angle), sin = Math.sin(p.angle);
+      s.bullets.push({
+        x: p.x + cos * (ship.w / 2 - 6), y: p.y + sin * (ship.w / 2 - 6),
+        vx: cos * TUNING.bulletSpeed, vy: sin * TUNING.bulletSpeed,
+        angle: p.angle, hw: 9, hh: 9,
+      });
       sfx.shoot();
     }
-    for (const b of s.bullets) b.x += TUNING.bulletSpeed * dt;
+    for (const b of s.bullets) { b.x += b.vx * dt; b.y += b.vy * dt; }
     // Bug fix: bullets that missed used to live forever.
-    s.bullets = s.bullets.filter((b) => b.x - b.hw < W && !b.dead);
+    s.bullets = s.bullets.filter((b) => !b.dead && b.x > -20 && b.x < W + 20 && b.y > -20 && b.y < H + 20);
 
     // Spawning, with a floor so it can't flood the screen.
     s.spawnTimer -= dt;
@@ -216,18 +261,19 @@ export function createGame(canvas, assets, input, hooks = {}) {
     }
 
     for (const e of s.enemies) {
-      e.x -= e.speed * dt;
+      e.x += e.dir * e.speed * dt;
       e.frame += dt * (e.red ? 12 : 8);
       if (e.red) {
         e.phase += dt * 3;
         e.y = e.baseY + Math.sin(e.phase) * e.wobble;
         // Red octopi wrap from the left edge back to the right, as in the original,
         // but only once: endless wrapping let them pile up until the screen was full.
-        if (e.x < -e.hw - 10) {
+        const out = e.dir < 0 ? e.x < -e.hw - 10 : e.x > W + e.hw + 10;
+        if (out) {
           if (e.wraps >= 1) e.dead = true;
-          else { e.x = W + e.hw + 10; e.wraps += 1; }
+          else { e.x = e.dir < 0 ? W + e.hw + 10 : -e.hw - 10; e.wraps += 1; }
         }
-      } else if (e.x < -e.hw - 10) {
+      } else if (e.dir < 0 ? e.x < -e.hw - 10 : e.x > W + e.hw + 10) {
         e.dead = true; // green ones leave quietly (the original scored them as kills)
       }
     }
@@ -288,6 +334,35 @@ export function createGame(canvas, assets, input, hooks = {}) {
     ctx.drawImage(img, f * enemyFrames.w, 0, enemyFrames.w, enemyFrames.h, Math.round(e.x - w / 2), Math.round(e.y - h / 2), w, h);
   }
 
+  function drawCrosshair({ x, y }) {
+    ctx.strokeStyle = "rgba(183,162,255,0.9)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, 10, 0, Math.PI * 2);
+    ctx.moveTo(x - 16, y); ctx.lineTo(x - 6, y);
+    ctx.moveTo(x + 6, y); ctx.lineTo(x + 16, y);
+    ctx.moveTo(x, y - 16); ctx.lineTo(x, y - 6);
+    ctx.moveTo(x, y + 6); ctx.lineTo(x, y + 16);
+    ctx.stroke();
+  }
+
+  function drawBanner(b) {
+    const fade = Math.min(1, b.age * 4, (2.6 - b.age) * 3);
+    ctx.globalAlpha = Math.max(0, fade);
+    ctx.fillStyle = "rgba(18,16,25,0.7)";
+    ctx.fillRect(0, H / 2 - 52, W, 104);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#ffd24a";
+    ctx.font = "34px Silkscreen, monospace";
+    ctx.fillText(b.title.toUpperCase(), W / 2, H / 2 - 12);
+    ctx.fillStyle = "#ebe7f5";
+    ctx.font = "16px Silkscreen, monospace";
+    ctx.fillText(b.sub.toUpperCase(), W / 2, H / 2 + 26);
+    ctx.globalAlpha = 1;
+    ctx.textBaseline = "top";
+  }
+
   function drawHud() {
     ctx.font = "20px Silkscreen, monospace";
     ctx.textBaseline = "top";
@@ -312,13 +387,24 @@ export function createGame(canvas, assets, input, hooks = {}) {
 
     for (const e of s.enemies) drawEnemy(e);
 
-    for (const b of s.bullets) ctx.drawImage(assets.bullet, Math.round(b.x - 16), Math.round(b.y - 10), 32, 20);
+    for (const b of s.bullets) {
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(b.angle);
+      ctx.drawImage(assets.bullet, -16, -10, 32, 20);
+      ctx.restore();
+    }
 
     const p = s.player;
     const blink = p.invuln > 0 && Math.floor(p.invuln * 12) % 2 === 0;
     if (mode !== "over" && !blink) {
       const bob = mode === "title" ? Math.sin(time * 2) * 6 : 0;
-      ctx.drawImage(assets.ship, Math.round(p.x - ship.w / 2), Math.round(p.y - ship.h / 2 + bob), ship.w, ship.h);
+      ctx.save();
+      ctx.translate(Math.round(p.x), Math.round(p.y + bob));
+      ctx.rotate(p.angle);
+      ctx.drawImage(assets.ship, -ship.w / 2, -ship.h / 2, ship.w, ship.h);
+      ctx.restore();
+      if (s.flanked && mode === "playing" && !input.usingTouch && input.pointer) drawCrosshair(input.pointer);
     }
 
     for (const pt of s.particles) {
@@ -338,7 +424,16 @@ export function createGame(canvas, assets, input, hooks = {}) {
     ctx.globalAlpha = 1;
     ctx.restore();
 
+    if (s.edgeFlash > 0 && mode === "playing") {
+      const g = ctx.createLinearGradient(0, 0, 60, 0);
+      g.addColorStop(0, `rgba(255,58,58,${s.edgeFlash * 0.7})`);
+      g.addColorStop(1, "rgba(255,58,58,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 60, H);
+    }
+    canvas.style.cursor = s.flanked && mode === "playing" && !input.usingTouch ? "none" : "";
     if (mode !== "title") drawHud();
+    if (s.banner && mode === "playing") drawBanner(s.banner);
   }
 
   function frame(now) {
