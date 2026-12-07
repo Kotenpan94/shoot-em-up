@@ -22,11 +22,13 @@ const TUNING = {
   redSpeed: [8 * U, 13 * U],
   points: 100,
   flankAt: 5, // kills before octopi start arriving from the left and aiming unlocks
+  surroundAt: 15, // kills before they also come from the top and bottom (10 after the flank)
   aimTurnSpeed: 14, // how quickly the ship turns toward the cursor (higher = snappier)
 };
 
 // Difficulty ramps with kills once the flank starts.
 const leftChance = (kills) => (kills < TUNING.flankAt ? 0 : Math.min(0.5, 0.25 + (kills - TUNING.flankAt) * 0.01));
+const vertChance = (kills) => (kills < TUNING.surroundAt ? 0 : Math.min(0.4, 0.25 + (kills - TUNING.surroundAt) * 0.01));
 const redChance = (kills) => Math.min(0.45, TUNING.redChance + Math.max(0, kills - TUNING.flankAt) * 0.005);
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -88,31 +90,37 @@ export function createGame(canvas, assets, input, hooks = {}) {
       elapsed: 0,
       flanked: false,
       banner: null,
-      edgeFlash: 0, // red glow on the left edge when an octopus sneaks in from behind
+      surrounded: false,
+      flash: { left: 0, top: 0, bottom: 0 }, // red edge glow when an octopus comes from an unexpected side
     };
   }
   reset();
 
+  function pickSide() {
+    if (Math.random() < vertChance(s.kills)) return Math.random() < 0.5 ? "top" : "bottom";
+    return Math.random() < leftChance(s.kills) ? "left" : "right";
+  }
+
   function spawnEnemy() {
     const red = Math.random() < redChance(s.kills);
-    const dir = Math.random() < leftChance(s.kills) ? 1 : -1; // -1 = from the right, 1 = from the left
+    const side = pickSide();
+    const vertical = side === "top" || side === "bottom";
     const scale = red ? 0.85 : 0.72;
     const hw = enemyFrames.w * scale * 0.4;
     const hh = enemyFrames.h * scale * 0.38;
+    // dx/dy is the travel direction; the spawn point sits just off the matching edge.
+    const dx = side === "left" ? 1 : side === "right" ? -1 : 0;
+    const dy = side === "top" ? 1 : side === "bottom" ? -1 : 0;
     // Keep the whole body on screen (the original could spawn half off the top or bottom).
-    const y = rand(hh + 24, H - hh - 12);
-    if (dir > 0) s.edgeFlash = 0.6;
+    const x = vertical ? rand(hw + 40, W - hw - 40) : dx > 0 ? -hw - 10 : W + hw + 10;
+    const y = vertical ? (dy > 0 ? -hh - 10 : H + hh + 10) : rand(hh + 24, H - hh - 12);
+    if (side !== "right") s.flash[side] = 0.6;
+    // Bug fix: the original set the speed on the red prefab instead of the spawned copy.
+    let speed = red ? rand(...TUNING.redSpeed) : rand(...TUNING.greenSpeed);
+    if (vertical) speed *= 0.7; // the screen is shorter than it is wide
     s.enemies.push({
-      red,
-      scale,
-      x: dir < 0 ? W + hw + 10 : -hw - 10,
-      dir,
-      y,
-      baseY: y,
-      hw,
-      hh,
-      // Bug fix: the original set the speed on the red prefab instead of the spawned copy.
-      speed: red ? rand(...TUNING.redSpeed) : rand(...TUNING.greenSpeed),
+      red, scale, x, y, dx, dy, hw, hh, speed,
+      base: vertical ? x : y, // wobble is sideways to the direction of travel
       wobble: red ? rand(20, 55) : 0,
       phase: Math.random() * Math.PI * 2,
       frame: Math.random() * 4,
@@ -120,6 +128,10 @@ export function createGame(canvas, assets, input, hooks = {}) {
       dead: false,
     });
   }
+
+  const offscreen = (e) =>
+    (e.dx < 0 && e.x < -e.hw - 10) || (e.dx > 0 && e.x > W + e.hw + 10) ||
+    (e.dy < 0 && e.y < -e.hh - 10) || (e.dy > 0 && e.y > H + e.hh + 10);
 
   function nearestEnemy(p) {
     let best = null, bestD = Infinity;
@@ -148,6 +160,11 @@ export function createGame(canvas, assets, input, hooks = {}) {
     enemy.dead = true;
     s.score += TUNING.points;
     s.kills += 1;
+    if (s.flanked && !s.surrounded && s.kills >= TUNING.surroundAt) {
+      s.surrounded = true;
+      s.banner = { title: "You're surrounded!", sub: "Watch the top and bottom", age: 0 };
+      sfx.start();
+    }
     if (!s.flanked && s.kills >= TUNING.flankAt) {
       s.flanked = true;
       s.banner = { title: "They're flanking!", sub: input.usingTouch ? "Your ship now auto-aims" : "Aim with your mouse", age: 0 };
@@ -207,7 +224,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
     for (const pop of s.popups) { pop.age += dt; pop.y -= 40 * dt; }
     s.popups = s.popups.filter((pop) => pop.age < 0.8);
     s.shake = Math.max(0, s.shake - dt);
-    s.edgeFlash = Math.max(0, s.edgeFlash - dt);
+    for (const k in s.flash) s.flash[k] = Math.max(0, s.flash[k] - dt);
 
     if (mode !== "playing") return;
     s.elapsed += dt;
@@ -261,19 +278,24 @@ export function createGame(canvas, assets, input, hooks = {}) {
     }
 
     for (const e of s.enemies) {
-      e.x += e.dir * e.speed * dt;
+      e.x += e.dx * e.speed * dt;
+      e.y += e.dy * e.speed * dt;
       e.frame += dt * (e.red ? 12 : 8);
       if (e.red) {
         e.phase += dt * 3;
-        e.y = e.baseY + Math.sin(e.phase) * e.wobble;
-        // Red octopi wrap from the left edge back to the right, as in the original,
+        if (e.dy) e.x = e.base + Math.sin(e.phase) * e.wobble;
+        else e.y = e.base + Math.sin(e.phase) * e.wobble;
+        // Red octopi wrap back to the edge they came from, as in the original,
         // but only once: endless wrapping let them pile up until the screen was full.
-        const out = e.dir < 0 ? e.x < -e.hw - 10 : e.x > W + e.hw + 10;
-        if (out) {
+        if (offscreen(e)) {
           if (e.wraps >= 1) e.dead = true;
-          else { e.x = e.dir < 0 ? W + e.hw + 10 : -e.hw - 10; e.wraps += 1; }
+          else {
+            if (e.dx) e.x = e.dx > 0 ? -e.hw - 10 : W + e.hw + 10;
+            if (e.dy) e.y = e.dy > 0 ? -e.hh - 10 : H + e.hh + 10;
+            e.wraps += 1;
+          }
         }
-      } else if (e.dir < 0 ? e.x < -e.hw - 10 : e.x > W + e.hw + 10) {
+      } else if (offscreen(e)) {
         e.dead = true; // green ones leave quietly (the original scored them as kills)
       }
     }
@@ -332,6 +354,23 @@ export function createGame(canvas, assets, input, hooks = {}) {
     const w = enemyFrames.w * e.scale;
     const h = enemyFrames.h * e.scale;
     ctx.drawImage(img, f * enemyFrames.w, 0, enemyFrames.w, enemyFrames.h, Math.round(e.x - w / 2), Math.round(e.y - h / 2), w, h);
+  }
+
+  function drawEdgeFlashes() {
+    const edges = {
+      left: [0, 0, 60, 0, 0, 0, 60, H],
+      top: [0, 0, 0, 60, 0, 0, W, 60],
+      bottom: [0, H, 0, H - 60, 0, H - 60, W, 60],
+    };
+    for (const [side, a] of Object.entries(s.flash)) {
+      if (a <= 0) continue;
+      const [x0, y0, x1, y1, rx, ry, rw, rh] = edges[side];
+      const g = ctx.createLinearGradient(x0, y0, x1, y1);
+      g.addColorStop(0, `rgba(255,58,58,${a * 0.7})`);
+      g.addColorStop(1, "rgba(255,58,58,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(rx, ry, rw, rh);
+    }
   }
 
   function drawCrosshair({ x, y }) {
@@ -424,13 +463,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    if (s.edgeFlash > 0 && mode === "playing") {
-      const g = ctx.createLinearGradient(0, 0, 60, 0);
-      g.addColorStop(0, `rgba(255,58,58,${s.edgeFlash * 0.7})`);
-      g.addColorStop(1, "rgba(255,58,58,0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 60, H);
-    }
+    if (mode === "playing") drawEdgeFlashes();
     canvas.style.cursor = s.flanked && mode === "playing" && !input.usingTouch ? "none" : "";
     if (mode !== "title") drawHud();
     if (s.banner && mode === "playing") drawBanner(s.banner);
