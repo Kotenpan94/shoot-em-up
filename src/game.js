@@ -32,6 +32,7 @@ const TUNING = {
   homingCone: (30 * Math.PI) / 180, // only lock onto targets within this angle of the bullet's path
   homingRange: 420, // px
   homingTurn: 2.6, // max turn in radians per second (a nudge, not a heat-seeker)
+  warnTime: 0.75, // touch only: octopi wait just off screen this long while an edge arrow shows where they'll enter
 };
 
 // Difficulty ramps with the kills made since each wave started (so both modes ramp alike).
@@ -162,6 +163,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
       phase: Math.random() * Math.PI * 2,
       frame: Math.random() * 4,
       wraps: 0,
+      warn: input.usingTouch ? TUNING.warnTime : 0,
       dead: false,
     });
   }
@@ -175,6 +177,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
     if (!b.target) {
       let bestScore = Infinity;
       for (const e of s.enemies) {
+        if (e.warn > 0) continue;
         const dx = e.x - b.x, dy = e.y - b.y, d = Math.hypot(dx, dy);
         if (d > TUNING.homingRange) continue;
         const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - b.angle), Math.cos(Math.atan2(dy, dx) - b.angle)));
@@ -338,6 +341,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
     }
 
     for (const e of s.enemies) {
+      if (e.warn > 0) { e.warn -= dt; e.frame += dt * 8; continue; } // holding off screen behind its warning arrow
       e.x += e.dx * e.speed * dt;
       e.y += e.dy * e.speed * dt;
       e.frame += dt * (e.red ? 12 : 8);
@@ -414,6 +418,38 @@ export function createGame(canvas, assets, input, hooks = {}) {
     const w = enemyFrames.w * e.scale;
     const h = enemyFrames.h * e.scale;
     ctx.drawImage(img, f * enemyFrames.w, 0, enemyFrames.w, enemyFrames.h, Math.round(e.x - w / 2), Math.round(e.y - h / 2), w, h);
+  }
+
+  // Pixel-style arrows on the screen edge, pointing in, for octopi about to enter.
+  function drawWarnings() {
+    for (const e of s.enemies) {
+      if (!(e.warn > 0)) continue;
+      const m = 40; // arrows are drawn large because phones show the game small
+      const x = Math.min(W - m, Math.max(m, e.x));
+      const y = Math.min(H - m, Math.max(m, e.y));
+      const angle = Math.atan2(e.dy, e.dx); // direction the octopus will travel = into the screen
+      const pulse = 1 + 0.18 * Math.sin((TUNING.warnTime - e.warn) * 22);
+      const fade = Math.min(1, (TUNING.warnTime - e.warn) * 8);
+      ctx.save();
+      ctx.translate(Math.round(x), Math.round(y));
+      ctx.rotate(angle);
+      ctx.scale(pulse * 1.7, pulse * 1.7);
+      ctx.globalAlpha = fade;
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.lineTo(-10, -14);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-10, 14);
+      ctx.closePath();
+      ctx.lineJoin = "miter";
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#121019";
+      ctx.stroke();
+      ctx.fillStyle = e.red ? "#ff3a3a" : "#43bf8d";
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
   }
 
   function drawEdgeFlashes() {
@@ -523,7 +559,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    if (mode === "playing") drawEdgeFlashes();
+    if (mode === "playing") { drawEdgeFlashes(); drawWarnings(); }
     canvas.style.cursor = s.flanked && mode === "playing" && !input.usingTouch ? "none" : "";
     if (mode !== "title") drawHud();
     if (s.banner && mode === "playing") drawBanner(s.banner);
