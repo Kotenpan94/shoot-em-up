@@ -161,6 +161,7 @@ canvas:fullscreen { object-fit: contain; background: #000; }
 .stage:fullscreen #game { width: auto; height: 100%; max-width: 100%; max-height: 100%; }
 
 .overlay {
+  z-index: 3;
   position: absolute;
   inset: 0;
   display: grid;
@@ -234,6 +235,88 @@ kbd {
   .hint-keys, .controls-legend { display: none !important; }
   .hint-touch, .controls-touch { display: block; }
 }
+
+/* ---------- Touch controls (phones and tablets only) ---------- */
+.touchpad { display: none; }
+@media (pointer: coarse) {
+  .touchpad {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .stick {
+    position: relative;
+    flex: none;
+    width: 7.5rem;
+    height: 7.5rem;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--surface-2) 0 55%, color-mix(in srgb, var(--surface-2) 60%, transparent) 56%);
+    border: 2px solid var(--line);
+    touch-action: none;
+  }
+  .stick.is-active { border-color: var(--accent); }
+  .knob {
+    position: absolute;
+    inset: 27%;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--muted);
+    box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+  }
+  .stick.is-active .knob { background: var(--text); }
+  .stick-fire .knob { inset: 18%; background: var(--accent); color: var(--accent-ink); }
+  .stick-fire.is-active .knob { background: #ffd24a; }
+  .knob span { font-family: var(--font-pixel); font-size: 0.8125rem; letter-spacing: 0.06em; text-transform: uppercase; }
+  .touch-pause {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+
+  /* Phone held sideways (or full screen): the game fills the height and the sticks float over its corners. */
+  @media (orientation: landscape) {
+    .site-header { position: static; }
+    #game { width: min(100%, calc((100svh - 1rem) * 16 / 9)); margin-inline: auto; }
+  }
+  @media (orientation: landscape) {
+    .touchpad {
+      position: absolute;
+      inset: auto 0 0 0;
+      z-index: 2;
+      padding: 0.75rem max(1rem, env(safe-area-inset-right, 0px)) 0.75rem max(1rem, env(safe-area-inset-left, 0px));
+      background: none;
+      border: 0;
+      pointer-events: none;
+    }
+    .touchpad > * { pointer-events: auto; }
+    .stick { width: 6.5rem; height: 6.5rem; opacity: 0.72; }
+    .stick.is-active { opacity: 0.9; }
+    .touch-pause { align-self: flex-start; margin-top: -0.25rem; opacity: 0.7; }
+  }
+}
+.stage:fullscreen .touchpad {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 2;
+  background: none;
+  border: 0;
+  pointer-events: none;
+}
+.stage:fullscreen .touchpad > * { pointer-events: auto; }
 
 /* ---------- Transport bar ---------- */
 .transport { align-items: center; }

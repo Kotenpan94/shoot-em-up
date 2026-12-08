@@ -38,7 +38,10 @@ async function boot() {
     loadAssets(),
     document.fonts?.load("20px Silkscreen").catch(() => {}),
   ]);
-  const input = createInput(canvas, W);
+  const input = createInput(canvas, W, {
+    move: document.querySelector("#moveStick"),
+    fire: document.querySelector("#fireStick"),
+  });
   const game = createGame(canvas, assets, input, {
     onGameOver({ score, best, isBest, kills, time }) {
       finalScore.textContent = String(score).padStart(5, "0");
@@ -50,7 +53,15 @@ async function boot() {
     },
   });
 
-  const start = () => { sfx.unlock(); game.start(); showPanel(null); status.textContent = "Game started."; };
+  const coarse = window.matchMedia("(pointer: coarse)");
+  const start = () => {
+    sfx.unlock();
+    game.start();
+    showPanel(null);
+    status.textContent = "Game started.";
+    // On phones, bring the whole game (and its sticks) into view.
+    if (coarse.matches && !document.fullscreenElement) stage.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
   const pause = () => { if (game.pause()) { showPanel("paused"); status.textContent = "Paused."; } };
   const resume = () => { if (game.resume()) { showPanel(null); status.textContent = "Resumed."; } };
 
@@ -58,6 +69,7 @@ async function boot() {
   document.querySelectorAll("[data-action=menu]").forEach((b) => b.addEventListener("click", () => showPanel("title")));
   document.querySelectorAll("[data-action=resume]").forEach((b) => b.addEventListener("click", resume));
 
+  document.querySelector("#touchPause").addEventListener("click", () => { if (game.mode === "playing") pause(); });
   playButton.addEventListener("click", () => {
     if (game.mode === "playing") pause();
     else if (game.mode === "paused") resume();

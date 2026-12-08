@@ -111,7 +111,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
   function startFlank() {
     s.flanked = true;
     s.flankKills = s.kills;
-    s.banner = { title: "They're flanking!", sub: input.usingTouch ? "Your ship now auto-aims" : "Aim with your mouse", age: 0 };
+    s.banner = { title: "They're flanking!", sub: input.usingTouch ? "Drag the fire button to aim" : "Aim with your mouse", age: 0 };
     sfx.start();
   }
 
@@ -208,6 +208,7 @@ export function createGame(canvas, assets, input, hooks = {}) {
     p.hp -= 1;
     p.invuln = TUNING.invulnTime;
     s.shake = 0.35;
+    if (input.usingTouch) try { navigator.vibrate?.(90); } catch { /* not supported */ }
     sfx.hurt();
     if (p.hp <= 0) gameOver();
   }
@@ -266,12 +267,14 @@ export function createGame(canvas, assets, input, hooks = {}) {
     else if (p.y > H + ship.h / 2) p.y = -ship.h / 2;
     p.invuln = Math.max(0, p.invuln - dt);
 
-    // Aiming: the ship faces right until the flank starts, then turns toward the cursor
-    // (or, on touch screens, toward the nearest octopus).
+    // Aiming: the ship faces right until the flank starts, then turns toward the cursor.
+    // On touch screens, dragging the fire stick aims; just holding it auto-aims at the nearest octopus.
     let target = 0;
     if (s.flanked) {
-      const aim = input.usingTouch ? nearestEnemy(p) : input.pointer;
-      if (aim) target = Math.atan2(aim.y - p.y, aim.x - p.x);
+      const stick = input.aimVector;
+      const aim = stick ? null : input.usingTouch ? nearestEnemy(p) : input.pointer;
+      if (stick) target = Math.atan2(stick.y, stick.x);
+      else if (aim) target = Math.atan2(aim.y - p.y, aim.x - p.x);
       else target = p.angle;
     }
     let diff = Math.atan2(Math.sin(target - p.angle), Math.cos(target - p.angle));
