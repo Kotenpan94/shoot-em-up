@@ -1,8 +1,11 @@
 # Shoot 'em Up
 
+![Shoot 'em Up gameplay: the ship clears octopi, then they flank and surround it](media/demo.gif)
+
 A pixel-art space shooter by Gabe Goldsteen. First built in Unity/C# for RIT IGME 202 (2022), rebuilt in 2026 for the web with plain JavaScript and HTML5 Canvas.
 
-- Play: open `index.html` through any static server (for example `python3 -m http.server`).
+- Play online: https://kotenpan94.github.io/shoot-em-up/
+- Play locally: open `index.html` through any static server (for example `python3 -m http.server`).
 - Original 2022 Unity WebGL build: `2022/`.
 
 ## Controls
