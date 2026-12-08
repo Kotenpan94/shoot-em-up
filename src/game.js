@@ -28,6 +28,10 @@ const TUNING = {
   flankTime: 10,
   surroundTime: 31,
   aimTurnSpeed: 14, // how quickly the ship turns toward the cursor (higher = snappier)
+  // Touch-only aim assist: bullets gently curve toward an octopus that's roughly in front of them.
+  homingCone: (30 * Math.PI) / 180, // only lock onto targets within this angle of the bullet's path
+  homingRange: 420, // px
+  homingTurn: 2.6, // max turn in radians per second (a nudge, not a heat-seeker)
 };
 
 // Difficulty ramps with the kills made since each wave started (so both modes ramp alike).
@@ -166,6 +170,28 @@ export function createGame(canvas, assets, input, hooks = {}) {
     (e.dx < 0 && e.x < -e.hw - 10) || (e.dx > 0 && e.x > W + e.hw + 10) ||
     (e.dy < 0 && e.y < -e.hh - 10) || (e.dy > 0 && e.y > H + e.hh + 10);
 
+  function steerBullet(b, dt) {
+    if (b.target && (b.target.dead || !s.enemies.includes(b.target))) b.target = null;
+    if (!b.target) {
+      let bestScore = Infinity;
+      for (const e of s.enemies) {
+        const dx = e.x - b.x, dy = e.y - b.y, d = Math.hypot(dx, dy);
+        if (d > TUNING.homingRange) continue;
+        const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - b.angle), Math.cos(Math.atan2(dy, dx) - b.angle)));
+        if (off > TUNING.homingCone) continue;
+        const score = off * 300 + d; // prefer what's straight ahead, then what's close
+        if (score < bestScore) { bestScore = score; b.target = e; }
+      }
+    }
+    if (!b.target) return;
+    const want = Math.atan2(b.target.y - b.y, b.target.x - b.x);
+    const diff = Math.atan2(Math.sin(want - b.angle), Math.cos(want - b.angle));
+    const step = Math.max(-TUNING.homingTurn * dt, Math.min(TUNING.homingTurn * dt, diff));
+    b.angle += step;
+    b.vx = Math.cos(b.angle) * TUNING.bulletSpeed;
+    b.vy = Math.sin(b.angle) * TUNING.bulletSpeed;
+  }
+
   function nearestEnemy(p) {
     let best = null, bestD = Infinity;
     for (const e of s.enemies) {
@@ -290,10 +316,16 @@ export function createGame(canvas, assets, input, hooks = {}) {
         x: p.x + cos * (ship.w / 2 - 6), y: p.y + sin * (ship.w / 2 - 6),
         vx: cos * TUNING.bulletSpeed, vy: sin * TUNING.bulletSpeed,
         angle: p.angle, hw: 9, hh: 9,
+        homing: input.usingTouch,
+        target: null,
       });
       sfx.shoot();
     }
-    for (const b of s.bullets) { b.x += b.vx * dt; b.y += b.vy * dt; }
+    for (const b of s.bullets) {
+      if (b.homing) steerBullet(b, dt);
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+    }
     // Bug fix: bullets that missed used to live forever.
     s.bullets = s.bullets.filter((b) => !b.dead && b.x > -20 && b.x < W + 20 && b.y > -20 && b.y < H + 20);
 
